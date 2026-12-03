@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14181f">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Mi colección</title>
+<style>
+:root{--asfalto:#14181f;--pista:#ff6a13;--llama:#ffc21a;--fondo:#eef0f3;--papel:#fff;--texto:#1b1f27;--suave:#6a7280}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--fondo);color:var(--texto);padding-bottom:env(safe-area-inset-bottom)}
+header{position:sticky;top:0;background:var(--asfalto);color:#fff;padding:calc(env(safe-area-inset-top) + 12px) 16px 12px;border-bottom:4px solid var(--pista)}
+header div{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}
+h1{font-size:1.15rem;margin:0}
+input,select,textarea{width:100%;font:inherit;padding:11px 12px;border:1px solid #c9ced6;border-radius:8px;background:#fff;color:var(--texto)}
+header input{border:0}
+button{font:inherit;border:0;border-radius:8px;padding:10px 14px;background:var(--pista);color:#111;font-weight:600}
+button.sec{background:transparent;color:#fff;padding:6px 8px}
+button.ghost{background:#e3e6eb}
+button:focus-visible,input:focus-visible{outline:3px solid var(--llama);outline-offset:2px}
+main{padding:12px 16px 96px;display:grid;gap:10px}
+.car{background:var(--papel);border-radius:10px;padding:12px 14px;border-left:6px solid var(--llama);display:flex;justify-content:space-between;gap:10px}
+.car h2{font-size:1rem;margin:0 0 2px}
+.car p{margin:0;color:var(--suave);font-size:.9rem}
+.car .tag{display:inline-block;background:var(--asfalto);color:var(--llama);border-radius:5px;padding:1px 7px;font-size:.8rem;margin-top:6px}
+.car button{background:none;color:var(--suave);padding:4px 8px;align-self:start}
+.vacio,.error{text-align:center;color:var(--suave);padding:32px 8px}
+.error{color:#b3261e}
+#nuevo{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);box-shadow:0 4px 14px rgba(0,0,0,.3);padding:14px 20px}
+dialog{border:0;border-radius:14px;padding:18px;width:min(92vw,440px)}
+dialog::backdrop{background:rgba(20,24,31,.6)}
+form{display:grid;gap:10px}
+label{font-size:.85rem;color:var(--suave);display:grid;gap:4px}
+.fila{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.acciones{display:flex;gap:10px;justify-content:flex-end;margin-top:4px}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Mi colección</h1><button class="sec" id="ajustes">Ajustes</button></div>
+  <input id="q" type="search" placeholder="Buscar por nombre, serie o color">
+</header>
+<main id="lista"></main>
+<button id="nuevo">Añadir coche</button>
+
+<dialog id="dlgCoche">
+  <form id="fCoche">
+    <label>Nombre<input name="name" required></label>
+    <div class="fila">
+      <label>Serie<input name="series"></label>
+      <label>Año<input name="year" type="number" inputmode="numeric" min="1968"></label>
+    </div>
+    <div class="fila">
+      <label>Nº de colección<input name="collector_number"></label>
+      <label>Color<input name="color"></label>
+    </div>
+    <div class="fila">
+      <label>Variante<input name="variant" placeholder="Treasure Hunt, Chase…"></label>
+      <label>Estado<select name="condition"><option value="">—</option><option>Sellado</option><option>Suelto</option></select></label>
+    </div>
+    <label>Notas<textarea name="notes" rows="2"></textarea></label>
+    <div class="acciones"><button type="button" class="ghost" data-cerrar>Cancelar</button><button>Guardar coche</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlgAjustes">
+  <form id="fAjustes">
+    <label>URL de la API<input name="url" type="url" placeholder="https://mi-api.onrender.com" required></label>
+    <label>Clave de API<input name="key" type="password" required></label>
+    <div class="acciones"><button type="button" class="ghost" data-cerrar>Cancelar</button><button>Guardar ajustes</button></div>
+  </form>
+</dialog>
+
+<script>
+const $ = s => document.querySelector(s);
+const cfg = () => ({ url: (localStorage.getItem("url") || "").replace(/\/$/, ""), key: localStorage.getItem("key") || "" });
+
+async function api(path, opts = {}) {
+  const { url, key } = cfg();
+  if (!url) throw new Error("Configura la URL y la clave de la API en Ajustes.");
+  const r = await fetch(url + path, { ...opts, headers: { "Content-Type": "application/json", "X-API-Key": key } });
+  if (!r.ok) throw new Error(r.status === 401 ? "Clave de API incorrecta." : "Error " + r.status);
+  return r.status === 204 ? null : r.json();
+}
+
+const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function cargar() {
+  const lista = $("#lista");
+  try {
+    const coches = await api("/cars?q=" + encodeURIComponent($("#q").value));
+    lista.innerHTML = coches.length ? coches.map(c => `
+      <article class="car">
+        <div>
+          <h2>${esc(c.name)}</h2>
+          <p>${[c.series, c.year, c.color, c.collector_number && "#" + c.collector_number].filter(Boolean).map(esc).join(" · ")}</p>
+          ${c.variant ? `<span class="tag">${esc(c.variant)}</span>` : ""}
+          ${c.condition ? `<span class="tag">${esc(c.condition)}</span>` : ""}
+        </div>
+        <button data-borrar="${c.id}" aria-label="Eliminar ${esc(c.name)}">Eliminar</button>
+      </article>`).join("") : `<p class="vacio">Aún no hay coches. Pulsa «Añadir coche» para registrar el primero.</p>`;
+  } catch (e) { lista.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+
+let t;
+$("#q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(cargar, 300); });
+$("#nuevo").onclick = () => $("#dlgCoche").showModal();
+$("#ajustes").onclick = () => { const c = cfg(); $("#fAjustes").url.value = c.url; $("#fAjustes").key.value = c.key; $("#dlgAjustes").showModal(); };
+document.querySelectorAll("[data-cerrar]").forEach(b => b.onclick = () => b.closest("dialog").close());
+
+$("#fCoche").onsubmit = async e => {
+  e.preventDefault();
+  const d = Object.fromEntries(new FormData(e.target));
+  for (const k in d) if (d[k] === "") delete d[k];
+  if (d.year) d.year = +d.year;
+  try { await api("/cars", { method: "POST", body: JSON.stringify(d) }); e.target.reset(); $("#dlgCoche").close(); cargar(); }
+  catch (err) { alert(err.message); }
+};
+$("#fAjustes").onsubmit = e => {
+  e.preventDefault();
+  localStorage.setItem("url", e.target.url.value); localStorage.setItem("key", e.target.key.value);
+  $("#dlgAjustes").close(); cargar();
+};
+$("#lista").onclick = async e => {
+  const id = e.target.dataset.borrar;
+  if (id && confirm("¿Eliminar este coche de la colección?")) {
+    try { await api("/cars/" + id, { method: "DELETE" }); cargar(); } catch (err) { alert(err.message); }
+  }
+};
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+cargar();
+</script>
+</body>
+</html>
