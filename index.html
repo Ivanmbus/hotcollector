@@ -23,6 +23,8 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--llama);outline-
 main{padding:12px 16px 96px;display:grid;gap:10px}
 .car{background:var(--papel);border-radius:10px;padding:12px 14px;border-left:6px solid var(--llama);display:flex;justify-content:space-between;gap:10px}
 .car h2{font-size:1rem;margin:0 0 2px}
+.car>div{flex:1;min-width:0}
+.car img{width:64px;height:64px;object-fit:cover;border-radius:8px;background:#e3e6eb;flex:none}
 .car p{margin:0;color:var(--suave);font-size:.9rem}
 .car .tag{display:inline-block;background:var(--asfalto);color:var(--llama);border-radius:5px;padding:1px 7px;font-size:.8rem;margin-top:6px}
 .car button{background:none;color:var(--suave);padding:4px 8px;align-self:start}
@@ -60,6 +62,7 @@ label{font-size:.85rem;color:var(--suave);display:grid;gap:4px}
       <label>Variante<input name="variant" placeholder="Treasure Hunt, Chase…"></label>
       <label>Estado<select name="condition"><option value="">—</option><option>Sellado</option><option>Suelto</option></select></label>
     </div>
+    <label>Foto<input name="photo" type="file" accept="image/*"></label>
     <label>Notas<textarea name="notes" rows="2"></textarea></label>
     <div class="acciones"><button type="button" class="ghost" data-cerrar>Cancelar</button><button>Guardar coche</button></div>
   </form>
@@ -80,7 +83,7 @@ const cfg = () => ({ url: (localStorage.getItem("url") || "").replace(/\/$/, "")
 async function api(path, opts = {}) {
   const { url, key } = cfg();
   if (!url) throw new Error("Configura la URL y la clave de la API en Ajustes.");
-  const r = await fetch(url + path, { ...opts, headers: { "Content-Type": "application/json", "X-API-Key": key } });
+  const r = await fetch(url + path, { ...opts, headers: { ...(opts.body instanceof FormData ? {} : { "Content-Type": "application/json" }), "X-API-Key": key } });
   if (!r.ok) throw new Error(r.status === 401 ? "Clave de API incorrecta." : "Error " + r.status);
   return r.status === 204 ? null : r.json();
 }
@@ -93,6 +96,7 @@ async function cargar() {
     const coches = await api("/cars?q=" + encodeURIComponent($("#q").value));
     lista.innerHTML = coches.length ? coches.map(c => `
       <article class="car">
+        ${c.photo ? `<img data-foto="${esc(c.photo)}" alt="Foto de ${esc(c.name)}">` : ""}
         <div>
           <h2>${esc(c.name)}</h2>
           <p>${[c.series, c.year, c.color, c.collector_number && "#" + c.collector_number].filter(Boolean).map(esc).join(" · ")}</p>
@@ -101,7 +105,41 @@ async function cargar() {
         </div>
         <button data-borrar="${c.id}" aria-label="Eliminar ${esc(c.name)}">Eliminar</button>
       </article>`).join("") : `<p class="vacio">Aún no hay coches. Pulsa «Añadir coche» para registrar el primero.</p>`;
+    cargarFotos();
   } catch (e) { lista.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+}
+
+const fotos = new Map();
+async function cargarFotos() {
+  const { url, key } = cfg();
+  for (const img of document.querySelectorAll("img[data-foto]")) {
+    const n = img.dataset.foto;
+    try {
+      if (!fotos.has(n)) {
+        const r = await fetch(url + "/photos/" + encodeURIComponent(n), { headers: { "X-API-Key": key } });
+        if (!r.ok) continue;
+        fotos.set(n, URL.createObjectURL(await r.blob()));
+      }
+      img.src = fotos.get(n);
+    } catch {}
+  }
+}
+
+// Reduce la foto antes de subirla: máx. 1280 px de lado, JPEG
+function reducir(file, max = 1280) {
+  return new Promise((ok, fallo) => {
+    const im = new Image(), u = URL.createObjectURL(file);
+    im.onload = () => {
+      const k = Math.min(1, max / Math.max(im.width, im.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+      c.getContext("2d").drawImage(im, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(u);
+      c.toBlob(b => b ? ok(b) : fallo(new Error("No se pudo procesar la foto")), "image/jpeg", 0.82);
+    };
+    im.onerror = () => fallo(new Error("No se pudo leer la foto"));
+    im.src = u;
+  });
 }
 
 let t;
@@ -113,10 +151,24 @@ document.querySelectorAll("[data-cerrar]").forEach(b => b.onclick = () => b.clos
 $("#fCoche").onsubmit = async e => {
   e.preventDefault();
   const d = Object.fromEntries(new FormData(e.target));
+  const foto = d.photo && d.photo.size ? d.photo : null;
+  delete d.photo;
   for (const k in d) if (d[k] === "") delete d[k];
   if (d.year) d.year = +d.year;
-  try { await api("/cars", { method: "POST", body: JSON.stringify(d) }); e.target.reset(); $("#dlgCoche").close(); cargar(); }
-  catch (err) { alert(err.message); }
+  const boton = e.target.querySelector("button:not([type])");
+  boton.disabled = true; boton.textContent = "Guardando…";
+  try {
+    const coche = await api("/cars", { method: "POST", body: JSON.stringify(d) });
+    if (foto) {
+      try {
+        const fd = new FormData();
+        fd.append("file", await reducir(foto), "foto.jpg");
+        await api(`/cars/${coche.id}/photo`, { method: "POST", body: fd });
+      } catch (err) { alert("El coche se guardó, pero la foto no: " + err.message); }
+    }
+    e.target.reset(); $("#dlgCoche").close(); cargar();
+  } catch (err) { alert(err.message); }
+  finally { boton.disabled = false; boton.textContent = "Guardar coche"; }
 };
 $("#fAjustes").onsubmit = e => {
   e.preventDefault();
