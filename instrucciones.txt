@@ -1,0 +1,2 @@
+Iniciar la aplicación modo developo:
+uv run fastapi dev 

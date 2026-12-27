@@ -1,0 +1,10 @@
+[project]
+name = "hotcollector"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "fastapi[standard]>=0.168.3",
+    "sqlmodel>=0.0.51",
+]
+[tool.fastapi]
+entrypoint = "backend.main:app"
